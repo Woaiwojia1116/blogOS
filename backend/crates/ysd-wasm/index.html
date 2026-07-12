@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ysd-blog Knowledge OS</title>
+
+  <!-- Trunk 编译期注入 ysd-wasm glue + .wasm 二进制 -->
+  <link data-trunk rel="rust"
+        data-crate="ysd-wasm"
+        data-wasm-opt="s"
+        data-reference-types="false" />
+
+  <!-- Trunk 复制 css 到 dist/terminal.css -->
+  <link data-trunk rel="css" href="css/terminal.css" />
+
+  <!-- Trunk 复制 js/ 目录到 dist/js/ -->
+  <link data-trunk rel="copy-dir" href="js" />
+</head>
+<body>
+  <div id="app">
+    <header class="titlebar">
+      <span class="dot dot-red"></span>
+      <span class="dot dot-yellow"></span>
+      <span class="dot dot-green"></span>
+      <span class="titlebar-name">ysd-shell v0.1.0</span>
+    </header>
+
+    <main class="terminal" id="terminal">
+      <div class="output" id="output">
+        <div class="output-line banner">
+          ╔══════════════════════════════════════════╗<br />
+          ║&nbsp;&nbsp;&nbsp;ysd-blog Knowledge OS v0.1.0&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;║<br />
+          ║&nbsp;&nbsp;&nbsp;Type 'help' for commands.&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;║<br />
+          ╚══════════════════════════════════════════╝
+        </div>
+      </div>
+
+      <form class="input-line" id="input-line" autocomplete="off">
+        <span class="prompt" id="prompt">ysd@blog:/home/ysd$ </span>
+        <input
+          type="text"
+          id="input"
+          class="input"
+          spellcheck="false"
+          autofocus
+          autocapitalize="off"
+          autocorrect="off"
+        />
+      </form>
+    </main>
+  </div>
+
+  <script src="js/terminal.js"></script>
+</body>
+</html>

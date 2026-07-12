@@ -1,0 +1,9 @@
+[package]
+name = "ysd-content"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# 零依赖：只用 std::path + std::fs，被 ysd-wasm/build.rs 与 ysd-storage 集成测试共用
+[dependencies]

@@ -1,0 +1,9 @@
+[package]
+name = "ysd-types"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+# 零外部依赖，仅 std

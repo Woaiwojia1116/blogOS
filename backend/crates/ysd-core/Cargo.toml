@@ -1,0 +1,19 @@
+[package]
+name = "ysd-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = ["vfs", "shell", "event"]
+vfs   = []
+shell = []
+event = []
+
+[dependencies]
+ysd-error   = { path = "../ysd-error" }
+ysd-types    = { path = "../ysd-types" }
+ysd-storage  = { path = "../ysd-storage" }
+ysd-resource = { path = "../ysd-resource" }
+serde_json   = "1"

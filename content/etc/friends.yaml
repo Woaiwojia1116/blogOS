@@ -1,0 +1,11 @@
+friends:
+  - slug:  alice
+    name:  Alice's Lab
+    url:   https://alice.example.com
+    since: 2025-03-15
+    tags:  [embedded, rust]
+  - slug:  bob
+    name:  Bob's Notes
+    url:   https://bob.io
+    since: 2025-07-01
+    tags:  [linux, ros2]

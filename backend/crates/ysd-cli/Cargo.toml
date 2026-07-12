@@ -1,0 +1,15 @@
+[package]
+name = "ysd-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ysd-cli"
+path = "src/main.rs"
+
+[dependencies]
+ysd-core    = { path = "../ysd-core" }
+ysd-storage  = { path = "../ysd-storage" }
+ysd-resource = { path = "../ysd-resource" }

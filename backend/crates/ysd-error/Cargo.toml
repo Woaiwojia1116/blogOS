@@ -1,0 +1,9 @@
+[package]
+name = "ysd-error"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = "2"

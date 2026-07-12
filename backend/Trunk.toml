@@ -1,0 +1,10 @@
+[build]
+target = "crates/ysd-wasm/index.html"
+dist = "crates/ysd-wasm/dist"
+
+[serve]
+port = 8081
+open = false
+
+[build.profile.release]
+wasm-opt = "z"

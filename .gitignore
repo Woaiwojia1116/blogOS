@@ -1,0 +1,42 @@
+# ── Rust ──
+backend/target/
+**/*.rs.bk
+**/*.rlib
+**/*.pdb
+
+# ── WASM ──
+pkg/
+backend/crates/ysd-wasm/pkg/
+
+# ── Trunk 产出（生产构建）──
+frontend/dist/
+backend/crates/ysd-wasm/dist/
+
+# ── logs / wasm-bindgen 副产物 ──
+*.log
+*.d.ts
+
+# ── Node (Phase 3 Vue) ──
+node_modules/
+dist/
+.vite/
+
+# ── IDE ──
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ── OS ──
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Env ──
+.env
+.env.local
+.env.*.local
+
+
+CLAUDE.md
