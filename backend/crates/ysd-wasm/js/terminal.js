@@ -27,9 +27,14 @@
     const div = document.createElement("div");
     div.className = "output-line" + (cls ? " " + cls : "");
     div.textContent = text;
-    output.appendChild(div);
-    while (output.children.length > MAX_OUTPUT_LINES) {
-      output.removeChild(output.firstChild);
+    output.insertBefore(div, form);
+    while (output.children.length > MAX_OUTPUT_LINES + 1) {
+      const first = output.firstChild;
+      if (first && first !== form) {
+        output.removeChild(first);
+      } else {
+        break;
+      }
     }
     scrollToBottom();
   }
@@ -39,7 +44,42 @@
   }
 
   function renderPrompt() {
-    prompt.textContent = shell ? `ysd@blog:${shell.cwd}$ ` : "🌸 loading… ";
+    prompt.textContent = shell ? `ysd@blog:${shell.cwd}$ ` : "\u{1F338} loading\u2026 ";
+  }
+
+  // ── exit 满屏樱花 ──────────────────────────────────────────────────────
+  function showExitScreen() {
+    const overlay = document.createElement("div");
+    overlay.id = "exit-screen";
+    overlay.innerHTML = `
+      <div class="exit-inner">
+        <pre class="exit-banner">
+  \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
+  \u2551   \u{1F338}  ysd-blog Knowledge OS  \u{1F338}          \u2551
+  \u2551   \u2014 session closed \u2014                    \u2551
+  \u255A\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255D</pre>
+        <p class="exit-hint">You may now close this tab.</p>
+        <div class="exit-sakura" aria-hidden="true"></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    document.getElementById("app").style.display = "none";
+    input.disabled = true;
+    form.style.display = "none";
+    spawnSakura(overlay.querySelector(".exit-sakura"));
+  }
+
+  function spawnSakura(container) {
+    const PETALS = 28;
+    for (let i = 0; i < PETALS; i++) {
+      const p = document.createElement("span");
+      p.className = "petal";
+      p.style.left = Math.random() * 100 + "%";
+      p.style.animationDuration = 4 + Math.random() * 5 + "s";
+      p.style.animationDelay = Math.random() * 4 + "s";
+      p.style.fontSize = 12 + Math.random() * 16 + "px";
+      p.textContent = "\u{1F338}";
+      container.appendChild(p);
+    }
   }
 
   function executeCommand(line) {
@@ -65,12 +105,14 @@
       }
 
       if (result.exit) {
-        addLine("🌸 Goodbye from ysd's Knowledge OS.", "dim");
-        input.disabled = true;
+        showExitScreen();
         return;
       }
       if (result.clear) {
-        output.innerHTML = "";
+        while (output.firstChild && output.firstChild !== form) {
+          output.removeChild(output.firstChild);
+        }
+        renderPrompt();
         return;
       }
       if (result.lines && result.lines.length > 0) {
@@ -135,13 +177,18 @@
       });
       document.querySelector(".terminal").addEventListener("click", () => input.focus());
 
-      output.innerHTML = output.querySelector(".banner")?.outerHTML || "";
+      while (output.firstChild && output.firstChild !== form) {
+        output.removeChild(output.firstChild);
+      }
+      addLine("\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557", "banner");
+      addLine("\u2551   ysd-blog Knowledge OS v0.1.0           \u2551", "banner");
+      addLine("\u2551   Type 'help' for commands.              \u2551", "banner");
+      addLine("\u255A\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255D", "banner");
       renderPrompt();
+      input.focus();
       return;
     }
-    output.innerHTML =
-      '<div class="output-line dim">🌸 Loading ysd engine…</div>' +
-      (output.querySelector(".banner")?.outerHTML || "");
+    addLine("\u{1F338} Loading ysd engine\u2026", "dim");
     requestAnimationFrame(boot);
   }
 

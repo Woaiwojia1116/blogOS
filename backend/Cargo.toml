@@ -10,17 +10,17 @@ members = [
     "crates/ysd-wasm",
 ]
 
-# future steps:
-# "crates/ysd-server",
 resolver = "2"
-
-# Trunk 配置引用：让 trunk 0.21+ 从 repo 根 build 时能找到正确 workspace
-# trunk 通过 [package.metadata.trunk] 段（或直接 Trunk.toml）决定工作目录
-[workspace.metadata.trunk]
-# 表示 trunk 应该用 backend/ 作为 workspace root — trunk 0.21+ 支持
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 authors = ["ysd"]
 license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

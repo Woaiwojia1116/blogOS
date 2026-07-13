@@ -1,6 +1,6 @@
 //! # Storage trait
 //!
-//! 存储后端抽象。所有方法**只读**（write/delete 留 Phase 3）。
+//! 存储后端抽象。
 //!
 //! # 设计要点
 //!
@@ -13,6 +13,12 @@
 //!
 //! - 所有返回路径型数据（`DirEntry.path`）**已 normalize**：以 `/` 开头，不以 `/` 结尾
 //! - 目录路径同样 trim 末尾 `/`
+//!
+//! # 持久化接口
+//!
+//! - `write()` / `delete()`：可变操作，纯内存后端可直接修改 HashMap
+//! - `flush()`：持久化到外部存储（文件系统/数据库），默认 no-op
+//! - 所有持久化方法提供默认实现，现有只读后端无需改动
 
 use std::collections::HashMap;
 
@@ -28,36 +34,48 @@ use ysd_content::{map_disk_to_vfs, collect_dir_children};
 /// 完全不需要理解路径语法——那是 VFS 的职责。
 pub trait Storage: Send + Sync + 'static {
     /// 读取文件全部内容。
-    ///
-    /// `path` 是 VFS 传下来的已 normalize 绝对路径。
-    /// 返回文件字节的 **owned `Vec<u8>`**（MemoryStorage 直接 move，
-    /// LocalStorage 从磁盘读取后克隆一次）。
     fn read(&self, path: &str) -> Result<Vec<u8>>;
 
     /// 列目录下一级条目。
-    ///
-    /// # 参数
-    /// - `path`：已 normalize 的绝对路径（如 `/home/ysd/`）
-    ///
-    /// # 返回
-    /// - `Ok(DirList)`：条目列表（不含 `.` 和 `..`）
-    /// - `Err(NotFound)`：路径不存在
-    /// - `Err(NotADirectory)`：路径指向文件
-    ///
-    /// # 路径_contract
-    /// 返回的每个 `DirEntry.path` 必须已经是 normalize 后的绝对路径，
-    /// 以 `/` 开头，**不**以 `/` 结尾。
     fn list_dir(&self, path: &str) -> Result<DirList>;
 
     /// 文件/目录元信息。
     fn metadata(&self, path: &str) -> Result<EntryMeta>;
 
     /// 路径是否存在。
-    ///
-    /// 默认实现委托 `metadata()`；高性能场景可 override
-    /// （如 `HashMap::contains_key` 比读完整 metadata 更快）。
     fn exists(&self, path: &str) -> bool {
         self.metadata(path).is_ok()
+    }
+
+    /// 写入文件内容。若文件已存在则覆盖；若父目录不存在则自动创建。
+    ///
+    /// 默认实现返回 `UnsupportedOperation`，只读后端无需实现。
+    fn write(&mut self, path: &str, content: &[u8]) -> Result<()> {
+        let _ = (path, content);
+        Err(BlogError::UnsupportedOperation {
+            op: "write".into(),
+            path: path.into(),
+        })
+    }
+
+    /// 删除文件。若文件不存在返回 `NotFound`。
+    ///
+    /// 默认实现返回 `UnsupportedOperation`，只读后端无需实现。
+    fn delete(&mut self, path: &str) -> Result<()> {
+        let _ = path;
+        Err(BlogError::UnsupportedOperation {
+            op: "delete".into(),
+            path: path.into(),
+        })
+    }
+
+    /// 将内存中的脏数据刷写到外部存储（文件系统/数据库）。
+    ///
+    /// 纯内存后端（如 WASM 场景）无需 override，默认 no-op。
+    /// 持久化后端（如文件系统/数据库）应在此时将 write/delete 的
+    /// 增量变更原子提交到外部存储。
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -221,6 +239,48 @@ impl Storage for MemoryStorage {
         let lookup = normalize_key(path);
         self.files.contains_key(lookup) || self.dirs.contains_key(lookup)
     }
+
+    fn write(&mut self, path: &str, content: &[u8]) -> Result<()> {
+        let lookup = normalize_key(path).to_string();
+        let size = content.len() as u64;
+        let name = lookup.rsplit('/').next().unwrap_or("");
+        let is_new = !self.files.contains_key(&lookup);
+
+        self.files.insert(lookup.clone(), content.to_vec());
+        self.metas.insert(lookup.clone(), EntryMeta {
+            size,
+            modified: None,
+            mime: infer_mime(name),
+        });
+
+        if is_new {
+            let parent = lookup.rsplit_once('/').map(|(p, _)| p).unwrap_or("/");
+            let parent = if parent.is_empty() { "/" } else { parent };
+            let child_name = lookup.rsplit_once('/').map(|(_, n)| n).unwrap_or(&lookup);
+            self.dirs.entry(parent.to_string()).or_default().push(child_name.to_string());
+        }
+
+        Ok(())
+    }
+
+    fn delete(&mut self, path: &str) -> Result<()> {
+        let lookup = normalize_key(path);
+        if !self.files.contains_key(lookup) {
+            return Err(BlogError::not_found(path));
+        }
+
+        self.files.remove(lookup);
+        self.metas.remove(lookup);
+
+        let parent = lookup.rsplit_once('/').map(|(p, _)| p).unwrap_or("/");
+        let parent = if parent.is_empty() { "/" } else { parent };
+        let child_name = lookup.rsplit_once('/').map(|(_, n)| n).unwrap_or(lookup);
+        if let Some(children) = self.dirs.get_mut(parent) {
+            children.retain(|c| c != child_name);
+        }
+
+        Ok(())
+    }
 }
 
 // ════════════════════════════════════════════════════════════
@@ -338,5 +398,61 @@ mod tests {
         assert!(!s.exists("/"));
         assert!(s.read("/x").is_err());
         assert!(s.list_dir("/").is_err());
+    }
+
+    #[test]
+    fn write_creates_new_file() {
+        let mut s = make_test_storage();
+        s.write("/new_file.txt", b"hello new").unwrap();
+        assert!(s.exists("/new_file.txt"));
+        assert_eq!(s.read("/new_file.txt").unwrap(), b"hello new");
+        let meta = s.metadata("/new_file.txt").unwrap();
+        assert_eq!(meta.size, 9);
+    }
+
+    #[test]
+    fn write_updates_existing_file() {
+        let mut s = make_test_storage();
+        s.write("/hello.txt", b"updated").unwrap();
+        assert_eq!(s.read("/hello.txt").unwrap(), b"updated");
+    }
+
+    #[test]
+    fn write_adds_to_parent_dir_listing() {
+        let mut s = make_test_storage();
+        s.write("/new_file.txt", b"data").unwrap();
+        let list = s.list_dir("/").unwrap();
+        let names: Vec<&str> = list.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"new_file.txt"));
+    }
+
+    #[test]
+    fn delete_removes_file() {
+        let mut s = make_test_storage();
+        s.delete("/hello.txt").unwrap();
+        assert!(!s.exists("/hello.txt"));
+        assert!(s.read("/hello.txt").is_err());
+    }
+
+    #[test]
+    fn delete_removes_from_parent_dir_listing() {
+        let mut s = make_test_storage();
+        s.delete("/hello.txt").unwrap();
+        let list = s.list_dir("/").unwrap();
+        let names: Vec<&str> = list.iter().map(|e| e.name.as_str()).collect();
+        assert!(!names.contains(&"hello.txt"));
+    }
+
+    #[test]
+    fn delete_nonexistent_returns_not_found() {
+        let mut s = make_test_storage();
+        let e = s.delete("/no_such_file.md").unwrap_err();
+        assert_eq!(e, BlogError::not_found("/no_such_file.md"));
+    }
+
+    #[test]
+    fn flush_is_noop_for_memory_storage() {
+        let mut s = make_test_storage();
+        assert!(s.flush().is_ok());
     }
 }

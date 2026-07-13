@@ -11,5 +11,5 @@ pub mod resource_trait;
 pub mod markdown;
 pub mod plain;
 
-pub use resource_trait::{Resource, ResourceKind, ResourceRegistry, ResourceView};
+pub use resource_trait::{Resource, ResourceKind, ResourceRegistry, ResourceRegistryBuilder, ResourceView};
 pub use markdown::MarkdownResource;

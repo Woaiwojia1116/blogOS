@@ -14,6 +14,4 @@ pub mod shell;
 #[cfg(feature = "event")]
 pub mod event;
 
-// --- 后续步骤启用 ---
-// #[cfg(feature = "context")]
-// pub mod context;
+pub mod output;

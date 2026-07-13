@@ -84,6 +84,50 @@ impl DirEntry {
 pub type DirList = Vec<DirEntry>;
 
 // ════════════════════════════════════════════════════════════
+// 命令输出
+// ════════════════════════════════════════════════════════════
+
+/// 命令执行结果——替代魔术字符串协议的编译期安全类型。
+///
+/// 旧方案通过 `__CLEAR__` / `__EXIT__` 魔术字符串编码控制流，
+/// 消费方必须知道这些字符串才能正确工作，无编译期保障。
+/// 新方案用枚举变体让 Rust 编译器强制所有消费方穷举匹配。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandOutput {
+    /// 普通文本输出。
+    Text(String),
+    /// 清屏信号（原 `__CLEAR__`）。
+    Clear,
+    /// 退出信号（原 `__EXIT__`）。
+    Exit,
+}
+
+impl CommandOutput {
+    /// 快速构造 `Text` 变体。
+    pub fn text(s: impl Into<String>) -> Self {
+        CommandOutput::Text(s.into())
+    }
+
+    /// 提取文本内容；非 `Text` 变体返回空串。
+    pub fn into_text(self) -> String {
+        match self {
+            CommandOutput::Text(s) => s,
+            CommandOutput::Clear | CommandOutput::Exit => String::new(),
+        }
+    }
+
+    /// 是否为退出信号。
+    pub fn is_exit(&self) -> bool {
+        matches!(self, CommandOutput::Exit)
+    }
+
+    /// 是否为清屏信号。
+    pub fn is_clear(&self) -> bool {
+        matches!(self, CommandOutput::Clear)
+    }
+}
+
+// ════════════════════════════════════════════════════════════
 // 规范化结果
 // ════════════════════════════════════════════════════════════
 

@@ -10,10 +10,12 @@
 use std::io::{self, Write};
 
 use ysd_core::event::LocalEventBus;
+use ysd_core::output::{classify_line, LineClass};
 use ysd_core::shell::Shell;
 use ysd_resource::ResourceRegistry;
 use ysd_storage::default_memory_storage;
 use ysd_core::vfs::VFS;
+use ysd_types::CommandOutput;
 
 fn main() {
     // 初始化 Shell
@@ -41,19 +43,26 @@ fn main() {
         };
 
         match shell.run_command(&input) {
-            Ok(output) => {
-                if output == "__EXIT__" {
-                    println!("🌸 Goodbye from ysd's Knowledge OS.");
-                    break;
-                }
-                if output == "__CLEAR__" {
-                    // ANSI 清屏序列
-                    print!("\x1B[2J\x1B[H");
-                    print_banner();
-                    continue;
-                }
+            Ok(CommandOutput::Exit) => {
+                println!("🌸 Goodbye from ysd's Knowledge OS.");
+                break;
+            }
+            Ok(CommandOutput::Clear) => {
+                print!("\x1B[2J\x1B[H");
+                print_banner();
+                continue;
+            }
+            Ok(CommandOutput::Text(output)) => {
                 if !output.is_empty() {
-                    println!("{output}");
+                    for line in output.split('\n') {
+                        let cls = classify_line(line);
+                        if cls != LineClass::Normal {
+                            print!("{}{}{}", cls.ansi_prefix(), line, LineClass::ansi_reset());
+                        } else {
+                            print!("{line}");
+                        }
+                        println!();
+                    }
                 }
             }
             Err(e) => eprintln!("Error: {e}"),

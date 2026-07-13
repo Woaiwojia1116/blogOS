@@ -7,13 +7,13 @@ license.workspace = true
 
 [features]
 default = ["vfs", "shell", "event"]
-vfs   = []
-shell = []
+vfs   = ["dep:ysd-storage"]
+shell = ["vfs", "event", "dep:ysd-resource", "dep:serde_json"]
 event = []
 
 [dependencies]
 ysd-error   = { path = "../ysd-error" }
 ysd-types    = { path = "../ysd-types" }
-ysd-storage  = { path = "../ysd-storage" }
-ysd-resource = { path = "../ysd-resource" }
-serde_json   = "1"
+ysd-storage  = { path = "../ysd-storage", optional = true }
+ysd-resource = { path = "../ysd-resource", optional = true }
+serde_json   = { version = "1", optional = true }

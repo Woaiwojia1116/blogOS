@@ -12,35 +12,6 @@ pub mod storage;
 pub use storage::{infer_mime, MemoryStorage, Storage};
 
 // ════════════════════════════════════════════════════════════
-// content/ 目录定位（单一源）
-// ════════════════════════════════════════════════════════════
-
-/// 定位 content/ 目录。
-///
-/// 搜索顺序：
-/// 1. `YSD_CONTENT_DIR` 环境变量（若设置则直接使用）
-/// 2. `CARGO_MANIFEST_DIR` 向上回溯 1-3 层的 `content/` 目录
-/// 3. 当前工作目录及其上级的 `content/` 目录
-///
-/// 返回：找到的第一个存在的路径；若都不存在，返回第一个候选
-/// （让调用方决定错误处理——生产代码 panic，测试代码返回 PathBuf）。
-fn resolve_content_dir() -> std::path::PathBuf {
-    if let Ok(dir) = std::env::var("YSD_CONTENT_DIR") {
-        return std::path::PathBuf::from(dir);
-    }
-    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest.join("../../../content"),  // ysd-blog/content (from ysd-storage)
-        manifest.join("../../content"),     // ysd-blog/content (from ysd-core)
-        manifest.join("../content"),        // content/ (from backend/)
-        std::path::PathBuf::from("content"),
-        std::path::PathBuf::from("../content"),
-    ];
-    candidates.iter().find(|p| p.exists()).cloned()
-        .unwrap_or_else(|| candidates[0].clone())
-}
-
-// ════════════════════════════════════════════════════════════
 // content/ 目录加载入口
 // ════════════════════════════════════════════════════════════
 
@@ -49,8 +20,13 @@ fn resolve_content_dir() -> std::path::PathBuf {
 /// content/ 目录通过 `YSD_CONTENT_DIR` 环境变量指定，未设置时自动搜索：
 /// - `CARGO_MANIFEST_DIR` 向上回溯 1-3 层的 `content/` 目录
 /// - 当前工作目录及其上级的 `content/` 目录
+///
+/// 目录定位委托给 `ysd_content::locate_content_dir()`（单一权威源）。
 pub fn default_memory_storage() -> MemoryStorage {
-    let content_dir = resolve_content_dir();
+    let content_dir = ysd_content::locate_content_dir()
+        .unwrap_or_else(|| panic!(
+            "content/ directory not found. Set YSD_CONTENT_DIR or ensure content/ exists."
+        ));
     MemoryStorage::from_content_dir(&content_dir)
         .unwrap_or_else(|e| panic!("Failed to load content from {}: {}", content_dir.display(), e))
 }
@@ -63,9 +39,12 @@ pub fn default_memory_storage() -> MemoryStorage {
 mod test_helpers {
     use super::*;
 
-    /// 测试用的 content/ 目录定位（复用生产代码同一搜索逻辑）。
+    /// 测试用的 content/ 目录定位（复用 ysd_content::locate_content_dir 权威实现）。
     pub fn test_content_dir() -> std::path::PathBuf {
-        resolve_content_dir()
+        ysd_content::locate_content_dir()
+            .unwrap_or_else(|| panic!(
+                "content/ directory not found for tests. Set YSD_CONTENT_DIR or ensure content/ exists."
+            ))
     }
 
     /// 测试 MemoryStorage 构造

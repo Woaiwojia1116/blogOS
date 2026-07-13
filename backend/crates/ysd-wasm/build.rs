@@ -13,21 +13,12 @@ use std::path::PathBuf;
 use std::fs;
 
 fn main() {
-    let content_dir = std::env::var("YSD_CONTENT_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            fs::canonicalize(manifest_dir.join("../../../content"))
-                .unwrap_or_else(|_| manifest_dir.join("../../../content"))
-        });
-
-    if !content_dir.exists() {
+    let content_dir = ysd_content::locate_content_dir().unwrap_or_else(|| {
         panic!(
-            "[ysd-wasm] content/ 目录未找到: {}\n\
-             请设在 ysd-blog/content/，或设置 YSD_CONTENT_DIR 环境变量。",
-            content_dir.display()
-        );
-    }
+            "[ysd-wasm] content/ 目录未找到。\n\
+             请设在 ysd-blog/content/，或设置 YSD_CONTENT_DIR 环境变量。"
+        )
+    });
 
     let entries = ysd_content::map_disk_to_vfs(&content_dir);
     let dirs = ysd_content::collect_dir_children(&content_dir);

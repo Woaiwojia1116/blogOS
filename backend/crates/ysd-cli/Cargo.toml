@@ -13,3 +13,4 @@ path = "src/main.rs"
 ysd-core    = { path = "../ysd-core" }
 ysd-storage  = { path = "../ysd-storage" }
 ysd-resource = { path = "../ysd-resource" }
+ysd-types    = { path = "../ysd-types" }

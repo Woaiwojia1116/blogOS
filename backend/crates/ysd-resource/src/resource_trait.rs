@@ -67,6 +67,7 @@ pub struct ResourceRegistry {
 }
 
 impl ResourceRegistry {
+    /// 构造带默认资源类型（Markdown + PlainText）的注册表。
     pub fn new() -> Self {
         use crate::markdown::MarkdownResource;
         use crate::plain::PlainTextResource;
@@ -76,6 +77,26 @@ impl ResourceRegistry {
         reg
     }
 
+    /// 构造空注册表，供外部 crate 自定义资源类型集。
+    ///
+    /// 典型用法：
+    /// ```ignore
+    /// let registry = ResourceRegistry::builder()
+    ///     .with::<MarkdownResource>()
+    ///     .with::<PlainTextResource>()
+    ///     .with::<MyCustomResource>()
+    ///     .build();
+    /// ```
+    pub fn new_empty() -> Self {
+        Self { entries: Vec::new() }
+    }
+
+    /// 创建 builder，用于链式注册资源类型。
+    pub fn builder() -> ResourceRegistryBuilder {
+        ResourceRegistryBuilder { entries: Vec::new() }
+    }
+
+    /// 注册单个资源类型。
     pub fn register<R: Resource>(&mut self) {
         self.entries.push(ResourceEntry {
             name:    std::any::type_name::<R>(),
@@ -88,7 +109,6 @@ impl ResourceRegistry {
     pub fn decode(&self, bytes: &[u8], path: &str, mime: Option<&str>) -> Result<ResourceView> {
         let ext = path.rsplit('.').next().unwrap_or("");
         for entry in &self.entries {
-            // 包括号以明确是 Fn 调用而非方法调用
             if (entry.matcher)(mime.unwrap_or(""), ext) {
                 return (entry.decoder)(bytes, path);
             }
@@ -96,6 +116,35 @@ impl ResourceRegistry {
         Err(BlogError::UnsupportedResourceType {
             mime: mime.unwrap_or("unknown").to_string(),
         })
+    }
+}
+
+/// Builder for ResourceRegistry — 链式注册资源类型。
+///
+/// ```ignore
+/// let registry = ResourceRegistry::builder()
+///     .with::<MarkdownResource>()
+///     .with::<PlainTextResource>()
+///     .build();
+/// ```
+pub struct ResourceRegistryBuilder {
+    entries: Vec<ResourceEntry>,
+}
+
+impl ResourceRegistryBuilder {
+    /// 注册一个资源类型，返回 `&mut self` 供链式调用。
+    pub fn with<R: Resource>(mut self) -> Self {
+        self.entries.push(ResourceEntry {
+            name:    std::any::type_name::<R>(),
+            matcher: Box::new(R::matches),
+            decoder: Box::new(R::decode),
+        });
+        self
+    }
+
+    /// 消费 builder，构造最终的 `ResourceRegistry`。
+    pub fn build(self) -> ResourceRegistry {
+        ResourceRegistry { entries: self.entries }
     }
 }
 
@@ -136,6 +185,30 @@ mod tests {
     fn registry_unsupported_returns_error() {
         let reg = ResourceRegistry::new();
         let e = reg.decode(b"test", "/x.zzz", None).unwrap_err();
+        assert_eq!(e, BlogError::UnsupportedResourceType { mime: "unknown".into() });
+    }
+
+    #[test]
+    fn new_empty_has_no_entries() {
+        let reg = ResourceRegistry::new_empty();
+        let e = reg.decode(b"test", "/x.md", None).unwrap_err();
+        assert_eq!(e, BlogError::UnsupportedResourceType { mime: "unknown".into() });
+    }
+
+    #[test]
+    fn builder_produces_working_registry() {
+        use crate::plain::PlainTextResource;
+        let reg = ResourceRegistry::builder()
+            .with::<PlainTextResource>()
+            .build();
+        let v = reg.decode(b"hello", "/x.txt", None).unwrap();
+        assert_eq!(v.summary, "hello");
+    }
+
+    #[test]
+    fn builder_empty_returns_unsupported() {
+        let reg = ResourceRegistry::builder().build();
+        let e = reg.decode(b"test", "/x.md", None).unwrap_err();
         assert_eq!(e, BlogError::UnsupportedResourceType { mime: "unknown".into() });
     }
 }

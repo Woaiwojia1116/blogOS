@@ -11,13 +11,13 @@ use std::collections::HashMap;
 
 use ysd_error::{BlogError, Result};
 use ysd_resource::ResourceRegistry;
-use ysd_types::VPath;
+use ysd_types::{CommandOutput, VPath};
 
 use crate::event::{Event, EventBus};
 use crate::vfs::VFS;
 
 /// 命令 handler 函数类型。
-pub type CommandHandler = fn(args: &[&str], ctx: &mut ShellContext) -> Result<String>;
+pub type CommandHandler = fn(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput>;
 
 /// Shell 执行上下文 — 通过 `&ShellContext` 让 handler 可修改 cwd。
 pub struct ShellContext {
@@ -58,7 +58,7 @@ impl CommandRegistry {
         self.handlers.insert(name, h);
     }
 
-    pub fn dispatch(&self, cmd: &str, args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+    pub fn dispatch(&self, cmd: &str, args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
         let handler = self.handlers.get(cmd).ok_or_else(|| BlogError::unknown_command(cmd))?;
         handler(args, ctx)
     }
@@ -75,6 +75,7 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// 构造带全部默认命令的 Shell。
     pub fn new(vfs: VFS, resources: ResourceRegistry, bus: Box<dyn EventBus>, home: VPath) -> Self {
         let mut shell = Self {
             ctx:      ShellContext::new(vfs, resources, bus, home),
@@ -83,6 +84,28 @@ impl Shell {
         shell.register_defaults();
         shell.ctx.publish_event(Event::ShellInit { version: "0.1.0".into() }).ok();
         shell
+    }
+
+    /// 构造空 Shell（不注册任何命令），供外部 crate 自定义命令集。
+    ///
+    /// 典型用法：
+    /// ```ignore
+    /// let mut shell = Shell::new_empty(vfs, resources, bus, home);
+    /// shell.register("ls", my_ls);
+    /// shell.register("cat", my_cat);
+    /// ```
+    pub fn new_empty(vfs: VFS, resources: ResourceRegistry, bus: Box<dyn EventBus>, home: VPath) -> Self {
+        let shell = Self {
+            ctx:      ShellContext::new(vfs, resources, bus, home),
+            commands: CommandRegistry::new(),
+        };
+        shell.ctx.publish_event(Event::ShellInit { version: "0.1.0".into() }).ok();
+        shell
+    }
+
+    /// 注册单个命令——供外部 crate 自定义命令集使用。
+    pub fn register(&mut self, name: &'static str, handler: CommandHandler) {
+        self.commands.register(name, handler);
     }
 
     pub fn ctx(&self) -> &ShellContext { &self.ctx }
@@ -104,12 +127,13 @@ impl Shell {
         self.commands.register("fastfetch", cmd_fastfetch);
         self.commands.register("git", cmd_git);
         self.commands.register("sudo", cmd_sudo);
+        self.commands.register("su", cmd_su);
     }
 
     /// 解析输入并执行命令。
-    pub fn run_command(&mut self, input: &str) -> Result<String> {
+    pub fn run_command(&mut self, input: &str) -> Result<CommandOutput> {
         let trimmed = input.trim();
-        if trimmed.is_empty() { return Ok(String::new()); }
+        if trimmed.is_empty() { return Ok(CommandOutput::Text(String::new())); }
         let mut parts = trimmed.split_whitespace();
         let cmd = parts.next().unwrap();
         let args: Vec<&str> = parts.collect();
@@ -120,12 +144,11 @@ impl Shell {
             args: args_owned,
         })?;
 
-        // 分散借用：commands 与 ctx 互斥
         let commands = &self.commands;
         match commands.dispatch(cmd, &args, &mut self.ctx) {
             Ok(output) => Ok(output),
             Err(BlogError::UnknownCommand { .. }) => {
-                Ok(format!("{cmd}: command not found. Type 'help' for available commands."))
+                Ok(CommandOutput::text(format!("{cmd}: command not found. Type 'help' for available commands.")))
             }
             Err(e)  => Err(e),
         }
@@ -136,7 +159,7 @@ impl Shell {
 // 内置命令
 // ════════════════════════════════════════════════════════════
 
-fn cmd_ls(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_ls(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let path = if let Some(p) = args.first() {
         let resolved = ctx.vfs().resolve(&ctx.cwd(), p)?;
         resolved.absolute
@@ -144,45 +167,43 @@ fn cmd_ls(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
         ctx.cwd().to_string()
     };
     let entries = ctx.vfs().list_dir(&path)?;
-    if entries.is_empty() { return Ok("(empty)".to_string()); }
-    Ok(entries.iter().map(|e| {
+    if entries.is_empty() { return Ok(CommandOutput::text("(empty)")); }
+    Ok(CommandOutput::text(entries.iter().map(|e| {
         if e.kind.is_dir() {
             format!("{}/", e.name)
         } else {
             e.name.clone()
         }
-    }).collect::<Vec<_>>().join("\n"))
+    }).collect::<Vec<_>>().join("\n")))
 }
 
-fn cmd_cd(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_cd(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let target = args.first().unwrap_or(&"/");
     let resolved = ctx.vfs().resolve(&ctx.cwd(), target)?;
-    // 检查目标是否为目录（不能 cd 进文件）
-    // list_dir 对文件返回 NotADirectory，对不存在返回 NotFound
     ctx.vfs().list_dir(&resolved.absolute)?;
     let from = ctx.cwd().to_string();
     ctx.set_cwd(resolved.absolute.clone());
-    ctx.publish_event(Event::CwdChanged { from, to: resolved.absolute })?;
-    Ok(String::new())
+    ctx.publish_event(Event::CwdChanged { from, to: resolved.absolute.clone() })?;
+    Ok(CommandOutput::text(resolved.absolute))
 }
 
-fn cmd_pwd(_args: &[&str], ctx: &mut ShellContext) -> Result<String> {
-    Ok(ctx.cwd().to_string())
+fn cmd_pwd(_args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
+    Ok(CommandOutput::text(ctx.cwd().to_string()))
 }
 
-fn cmd_cat(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_cat(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let path = args.first().ok_or(BlogError::MissingArgument { cmd: "cat".into(), arg: "path".into() })?;
     let resolved = ctx.vfs().resolve(&ctx.cwd(), path)?;
     let bytes = ctx.vfs().read(&resolved.absolute)?;
     let view = ctx.resources().decode(&bytes, &resolved.absolute, None)?;
-    Ok(view.summary)
+    Ok(CommandOutput::text(view.summary))
 }
 
-fn cmd_clear(_args: &[&str], _ctx: &mut ShellContext) -> Result<String> {
-    Ok("__CLEAR__".to_string())  // 特殊标记，REPL 识别后清屏
+fn cmd_clear(_args: &[&str], _ctx: &mut ShellContext) -> Result<CommandOutput> {
+    Ok(CommandOutput::Clear)
 }
 
-fn cmd_help(_args: &[&str], _ctx: &mut ShellContext) -> Result<String> {
+fn cmd_help(_args: &[&str], _ctx: &mut ShellContext) -> Result<CommandOutput> {
     let text = r#"Available commands:
   ls [path]     List directory contents
   cd <path>     Change directory
@@ -193,12 +214,18 @@ fn cmd_help(_args: &[&str], _ctx: &mut ShellContext) -> Result<String> {
   visit <slug>  Visit a friend site (opens external URL)
   fastfetch     Display system information
   git log       Show learning history
-  sudo <cmd>    Try to get root (spoiler: you can't)
   clear         Clear screen
   help          Show this help message
   exit          Exit the shell
+
+Friends:
+  tree /home/friends       list all friend cards
+  cat  /home/friends/<slug>/card.md   view a friend card
+  visit <slug>             open friend's site in new tab
+
+  (tree /home or tree /    shows friends alongside your home)
 "#;
-    Ok(text.to_string())
+    Ok(CommandOutput::text(text))
 }
 
 // ════════════════════════════════════════════════════════════
@@ -209,7 +236,7 @@ fn cmd_help(_args: &[&str], _ctx: &mut ShellContext) -> Result<String> {
 ///
 /// 对每个目录穿透到 Storage::list_dir 重新拉取，不缓存。
 /// 输出 Linux tree 风格：每行一条，用 │ └ ─ 连接。
-fn cmd_tree(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_tree(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let path = if let Some(p) = args.first() {
         let resolved = ctx.vfs().resolve(&ctx.cwd(), p)?;
         resolved.absolute
@@ -218,7 +245,7 @@ fn cmd_tree(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
     };
     let mut output = Vec::new();
     tree_recursive(ctx.vfs(), &path, &mut output, "")?;
-    Ok(output.join("\n"))
+    Ok(CommandOutput::text(output.join("\n")))
 }
 
 fn tree_recursive(
@@ -260,7 +287,7 @@ fn tree_recursive(
 ///
 /// 当前实现：仅匹配文件名，不搜索内容。
 /// 模式为子串包含，精确匹配留未来扩展。
-fn cmd_find(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_find(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let pattern = args.first().ok_or(BlogError::MissingArgument { cmd: "find".into(), arg: "pattern".into() })?;
     let start_path = if args.len() > 1 {
         let resolved = ctx.vfs().resolve(&ctx.cwd(), args[1])?;
@@ -271,9 +298,9 @@ fn cmd_find(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
     let mut matches = Vec::new();
     find_recursive(ctx.vfs(), &start_path, pattern, &mut matches)?;
     if matches.is_empty() {
-        Ok("(no results)".to_string())
+        Ok(CommandOutput::text("(no results)"))
     } else {
-        Ok(matches.join("\n"))
+        Ok(CommandOutput::text(matches.join("\n")))
     }
 }
 
@@ -299,7 +326,7 @@ fn find_recursive(vfs: &VFS, path: &str, pattern: &str, matches: &mut Vec<String
 ///
 /// 当前简化版：从 /home/friends/<slug>/card.md 推断 URL（跳过 etc/friends.yaml 解析），
 /// 未来 Phase 3 加 etc 索引层。
-fn cmd_visit(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_visit(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let slug = args.first().ok_or(BlogError::MissingArgument { cmd: "visit".into(), arg: "slug".into() })?;
     let card_path = format!("/home/friends/{}/card.md", slug);
 
@@ -315,13 +342,13 @@ fn cmd_visit(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
 
     ctx.publish_event(Event::OpenExternal { url: url.clone() })?;
 
-    Ok(format!("🌸 Visiting {name}\n  → {url}\n  (frontend opens in new tab)"))
+    Ok(CommandOutput::text(format!("🌸 Visiting {name}\n  → {url}\n  (frontend opens in new tab)")))
 }
 
 /// fastfetch — 系统信息展示（neofetch 的精神续作）。
 ///
 /// 读 /etc/os.json 实时渲染，比 neofetch 更轻量。
-fn cmd_fastfetch(_args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_fastfetch(_args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let bytes = ctx.vfs().read(&"/etc/os.json".to_string())?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
         BlogError::ParseError { path: "/etc/os.json".into(), detail: e.to_string() }
@@ -352,11 +379,11 @@ fn cmd_fastfetch(_args: &[&str], ctx: &mut ShellContext) -> Result<String> {
         }
         out.push('\n');
     }
-    Ok(out.trim().to_string())
+    Ok(CommandOutput::text(out.trim().to_string()))
 }
 
 /// git — 学习历程（不是真正的 git，是彩蛋）。
-fn cmd_git(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
+fn cmd_git(args: &[&str], ctx: &mut ShellContext) -> Result<CommandOutput> {
     let sub = args.first().copied().unwrap_or("log");
     if sub == "log" {
         // 列 /home/ysd 教学目录作为"学习历程"
@@ -367,9 +394,9 @@ fn cmd_git(args: &[&str], ctx: &mut ShellContext) -> Result<String> {
         for (date, title, path) in entries {
             out.push_str(&format!("  [{date}] {title} ({path})\n"));
         }
-        Ok(out)
+        Ok(CommandOutput::text(out))
     } else {
-        Ok(format!("git: '{sub}' is not a git-command. Try 'git log'."))
+        Ok(CommandOutput::text(format!("git: '{sub}' is not a git-command. Try 'git log'.")))
     }
 }
 
@@ -403,25 +430,40 @@ fn collect_articles(vfs: &VFS, resources: &ResourceRegistry, path: &str, out: &m
 }
 
 /// sudo — 彩蛋（永远Permission denied）。
-fn cmd_sudo(args: &[&str], _ctx: &mut ShellContext) -> Result<String> {
+fn cmd_sudo(args: &[&str], _ctx: &mut ShellContext) -> Result<CommandOutput> {
     match args.first().copied() {
-        Some("love") => Ok(String::from(
+        Some("love") => Ok(CommandOutput::text(
             "\n  Permission denied.\n  Need coffee first ☕\n",
         )),
-        Some("rm") if args.get(1) == Some(&"-rf") => Ok(String::from(
+        Some("rm") if args.get(1) == Some(&"-rf") => Ok(CommandOutput::text(
             "\n  Nice try.\n  But we don't do that here.\n",
         )),
-        Some(cmd) => Ok(format!(
+        Some(cmd) => Ok(CommandOutput::text(format!(
             "\n  sudo: '{cmd}': command not found\n  You're not root. You never will be. 🌸\n",
-        )),
-        None => Ok(String::from(
+        ))),
+        None => Ok(CommandOutput::text(
             "\n  sudo: no command given\n  Try 'sudo love'. See what happens.\n",
         )),
     }
 }
 
-fn cmd_exit(_args: &[&str], _ctx: &mut ShellContext) -> Result<String> {
-    Ok("__EXIT__".to_string())  // 特殊标记，REPL 识别后退出
+/// su —— 彩蛋（切换用户？这里只有 ysd 一个用户）。
+fn cmd_su(args: &[&str], _ctx: &mut ShellContext) -> Result<CommandOutput> {
+    match args.first().copied() {
+        None => Ok(CommandOutput::text(
+            "\n  su: you're already ysd.\n  There's no one else here. 🌸\n",
+        )),
+        Some("root") => Ok(CommandOutput::text(
+            "\n  su: Authentication failure\n  Maybe try asking the root bee? 🐝\n",
+        )),
+        Some(name) => Ok(CommandOutput::text(format!(
+            "\n  su: user '{name}' does not exist\n  Maybe they'll join us someday. 🌸\n",
+        ))),
+    }
+}
+
+fn cmd_exit(_args: &[&str], _ctx: &mut ShellContext) -> Result<CommandOutput> {
+    Ok(CommandOutput::Exit)
 }
 
 // ════════════════════════════════════════════════════════════
@@ -463,8 +505,9 @@ mod tests {
     fn ls_lists_current_dir() {
         let mut shell = setup_shell();
         let out = shell.run_command("ls").unwrap();
-        assert!(out.contains("a.md"));
-        assert!(out.contains("docs/"));
+        let text = out.into_text();
+        assert!(text.contains("a.md"));
+        assert!(text.contains("docs/"));
     }
 
     #[test]
@@ -472,7 +515,7 @@ mod tests {
         let mut shell = setup_shell();
         shell.run_command("cd /home").unwrap();
         let out = shell.run_command("pwd").unwrap();
-        assert_eq!(out, "/home");
+        assert_eq!(out, CommandOutput::text("/home"));
     }
 
     #[test]
@@ -486,31 +529,101 @@ mod tests {
     fn pwd_prints_cwd() {
         let mut shell = setup_shell();
         let out = shell.run_command("pwd").unwrap();
-        assert_eq!(out, "/home/ysd");
+        assert_eq!(out, CommandOutput::text("/home/ysd"));
     }
 
     #[test]
     fn cat_reads_file_content() {
         let mut shell = setup_shell();
         let out = shell.run_command("cat a.md").unwrap();
-        assert_eq!(out, "hello");
+        assert_eq!(out, CommandOutput::text("hello"));
     }
 
     #[test]
     fn unknown_command_returns_friendly_message() {
         let mut shell = setup_shell();
         let out = shell.run_command("foobar").unwrap();
-        assert!(out.contains("command not found"));
+        let text = out.into_text();
+        assert!(text.contains("command not found"));
     }
 
     #[test]
     fn help_lists_commands() {
         let mut shell = setup_shell();
         let out = shell.run_command("help").unwrap();
-        assert!(out.contains("ls"));
-        assert!(out.contains("cd"));
-        assert!(out.contains("cat"));
-        assert!(out.contains("exit"));
+        let text = out.into_text();
+        assert!(text.contains("ls"));
+        assert!(text.contains("cd"));
+        assert!(text.contains("cat"));
+        assert!(text.contains("exit"));
+    }
+
+    #[test]
+    fn clear_returns_clear_variant() {
+        let mut shell = setup_shell();
+        let out = shell.run_command("clear").unwrap();
+        assert_eq!(out, CommandOutput::Clear);
+    }
+
+    #[test]
+    fn exit_returns_exit_variant() {
+        let mut shell = setup_shell();
+        let out = shell.run_command("exit").unwrap();
+        assert_eq!(out, CommandOutput::Exit);
+    }
+
+    #[test]
+    fn new_empty_has_no_commands() {
+        use std::collections::HashMap;
+        use ysd_storage::MemoryStorage;
+
+        let mut dirs  = HashMap::new();
+        let mut metas = HashMap::new();
+        dirs.insert("/".to_string(), vec!["home".to_string()]);
+        dirs.insert("/home".to_string(), vec!["ysd".to_string()]);
+        dirs.insert("/home/ysd".to_string(), vec![]);
+        metas.insert("/".to_string(), ysd_types::EntryMeta { size: 0, modified: None, mime: None });
+        metas.insert("/home".to_string(), ysd_types::EntryMeta { size: 0, modified: None, mime: None });
+        metas.insert("/home/ysd".to_string(), ysd_types::EntryMeta { size: 0, modified: None, mime: None });
+
+        let storage = MemoryStorage::from_maps(HashMap::new(), dirs, metas);
+        let vfs = VFS::new(Box::new(storage));
+        let resources = ResourceRegistry::new();
+        let bus = Box::new(LocalEventBus::new());
+        let mut shell = Shell::new_empty(vfs, resources, bus, "/home/ysd".into());
+
+        let out = shell.run_command("ls").unwrap();
+        let text = out.into_text();
+        assert!(text.contains("command not found"), "empty shell should report unknown command; got: {text}");
+    }
+
+    #[test]
+    fn register_adds_custom_command() {
+        use std::collections::HashMap;
+        use ysd_storage::MemoryStorage;
+
+        let mut dirs  = HashMap::new();
+        let mut metas = HashMap::new();
+        dirs.insert("/".to_string(), vec!["home".to_string()]);
+        dirs.insert("/home".to_string(), vec!["ysd".to_string()]);
+        dirs.insert("/home/ysd".to_string(), vec![]);
+        metas.insert("/".to_string(), ysd_types::EntryMeta { size: 0, modified: None, mime: None });
+        metas.insert("/home".to_string(), ysd_types::EntryMeta { size: 0, modified: None, mime: None });
+        metas.insert("/home/ysd".to_string(), ysd_types::EntryMeta { size: 0, modified: None, mime: None });
+
+        let storage = MemoryStorage::from_maps(HashMap::new(), dirs, metas);
+        let vfs = VFS::new(Box::new(storage));
+        let resources = ResourceRegistry::new();
+        let bus = Box::new(LocalEventBus::new());
+        let mut shell = Shell::new_empty(vfs, resources, bus, "/home/ysd".into());
+
+        fn cmd_greet(_args: &[&str], _ctx: &mut ShellContext) -> Result<CommandOutput> {
+            Ok(CommandOutput::text("hello from custom command"))
+        }
+        shell.register("greet", cmd_greet);
+
+        let out = shell.run_command("greet").unwrap();
+        assert_eq!(out, CommandOutput::text("hello from custom command"));
     }
 
     // ──────────────── Phase 2 测试 ────────────────
@@ -519,37 +632,42 @@ mod tests {
     fn tree_shows_directory_structure() {
         let mut shell = setup_shell();
         let out = shell.run_command("tree").unwrap();
-        assert!(out.contains("a.md"));
-        assert!(out.contains("docs/"));
-        assert!(out.contains("├──") || out.contains("└──"));
+        let text = out.into_text();
+        assert!(text.contains("a.md"));
+        assert!(text.contains("docs/"));
+        assert!(text.contains("├──") || text.contains("└──"));
     }
 
     #[test]
     fn tree_with_path_argument() {
         let mut shell = setup_shell();
         let out = shell.run_command("tree /home/ysd").unwrap();
-        assert!(out.contains("a.md"));
+        let text = out.into_text();
+        assert!(text.contains("a.md"));
     }
 
     #[test]
     fn find_matches_filename() {
         let mut shell = setup_shell();
         let out = shell.run_command("find a.md").unwrap();
-        assert!(out.contains("/home/ysd/a.md"));
+        let text = out.into_text();
+        assert!(text.contains("/home/ysd/a.md"));
     }
 
     #[test]
     fn find_no_match_returns_no_results() {
         let mut shell = setup_shell();
         let out = shell.run_command("find nonexistent").unwrap();
-        assert!(out.contains("no results"));
+        let text = out.into_text();
+        assert!(text.contains("no results"));
     }
 
     #[test]
     fn find_case_insensitive() {
         let mut shell = setup_shell();
         let out = shell.run_command("find A.MD").unwrap();
-        assert!(out.contains("/home/ysd/a.md"));
+        let text = out.into_text();
+        assert!(text.contains("/home/ysd/a.md"));
     }
 
     #[test]
@@ -579,8 +697,9 @@ mod tests {
         let mut shell = Shell::new(vfs, resources, bus, "/home/ysd".into());
 
         let out = shell.run_command("visit alice").unwrap();
-        assert!(out.contains("alice.example.com"));
-        assert!(out.contains("Visiting"));
+        let text = out.into_text();
+        assert!(text.contains("alice.example.com"));
+        assert!(text.contains("Visiting"));
     }
 
     #[test]
@@ -643,10 +762,11 @@ mod tests {
         let mut shell = Shell::new(vfs, resources, bus, "/home/ysd".into());
 
         let out = shell.run_command("git log").unwrap();
-        assert!(out.contains("First Article"), "应展示 frontmatter title; got: {out}");
-        assert!(out.contains("Second Article"), "应展示嵌套 title; got: {out}");
-        assert!(out.contains("c.md"), "无 frontmatter 应回退文件名; got: {out}");
-        assert!(out.contains("2026-01-01"), "应展示 date; got: {out}");
-        assert!(out.contains("2026-02-02"), "应展示嵌套 date; got: {out}");
+        let text = out.into_text();
+        assert!(text.contains("First Article"), "应展示 frontmatter title; got: {text}");
+        assert!(text.contains("Second Article"), "应展示嵌套 title; got: {text}");
+        assert!(text.contains("c.md"), "无 frontmatter 应回退文件名; got: {text}");
+        assert!(text.contains("2026-01-01"), "应展示 date; got: {text}");
+        assert!(text.contains("2026-02-02"), "应展示嵌套 date; got: {text}");
     }
 }

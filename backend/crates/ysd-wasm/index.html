@@ -3,7 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1a1320" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#faf0f5" media="(prefers-color-scheme: light)" />
   <title>ysd-blog Knowledge OS</title>
+
+  <!--
+    ── Favicon（主题自适应）────────────────────────────────────────
+    单张 SVG 内含 @media (prefers-color-scheme: dark / light) 两份配色，
+    浏览器按系统主题自动切换——无需多个 <link>，也避免 Trunk rel="icon"
+    类型剥离 media 属性的已知限制（trunk ≤0.21）。
+    Trunk 会把 SVG 拷贝到 dist/ 并把 href 重写为带 hash 的发布路径。
+
+    扩展（未来 apple-touch、windows tile 等）：新增一行即可。
+    <link data-trunk rel="icon" href="assets/icons/favicon.svg"
+          type="image/svg+xml" />
+  -->
+  <link data-trunk rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml" />
 
   <!-- Trunk 编译期注入 ysd-wasm glue + .wasm 二进制 -->
   <link data-trunk rel="rust"
@@ -16,6 +31,30 @@
 
   <!-- Trunk 复制 js/ 目录到 dist/js/ -->
   <link data-trunk rel="copy-dir" href="js" />
+
+  <!--
+    ── 静态资产约定（assets/）──────────────────────────────────────
+    所有头像、预览图、图标等静态文件统一放 assets/ 下。Trunk 在构建时把它
+    拷贝到 dist/assets/，零配置。
+
+    ┌─────────────────────────────────────────────────────────┐
+    │ 新增文件三步走（推荐）                                    │
+    │  1. 把文件放进 assets/<子目录>/                           │
+    │  2. 在上方 <head> 加 <link data-trunk rel="copy"         │
+    │     href="assets/<子目录>/<文件名>" />                    │
+    │  3. 在 HTML / CSS / JS 中用相对路径引用它：                │
+    │     href="assets/<子目录>/<文件名>"                       │
+    │                                                         │
+    │ ★ Trunk 会自动把 href 重写为带 hash 的发布路径；          │
+    │   不需要手动改引用、不需要清缓存。                         │
+    └─────────────────────────────────────────────────────────┘
+
+    子目录建议：
+      assets/icons/   ← favicon / UI 小图标
+      assets/images/  ← 预览图 / 封面
+      assets/avatars/← 保留给未来本地托管头像
+                        （当前友链 avatar 走外部 URL，与此互不干扰）
+  -->
 </head>
 <body>
   <div id="app">
@@ -34,20 +73,19 @@
           ║&nbsp;&nbsp;&nbsp;Type 'help' for commands.&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;║<br />
           ╚══════════════════════════════════════════╝
         </div>
+        <form class="input-line" id="input-line" autocomplete="off">
+          <span class="prompt" id="prompt">ysd@blog:/home/ysd$ </span>
+          <input
+            type="text"
+            id="input"
+            class="input"
+            spellcheck="false"
+            autofocus
+            autocapitalize="off"
+            autocorrect="off"
+          />
+        </form>
       </div>
-
-      <form class="input-line" id="input-line" autocomplete="off">
-        <span class="prompt" id="prompt">ysd@blog:/home/ysd$ </span>
-        <input
-          type="text"
-          id="input"
-          class="input"
-          spellcheck="false"
-          autofocus
-          autocapitalize="off"
-          autocorrect="off"
-        />
-      </form>
     </main>
   </div>
 

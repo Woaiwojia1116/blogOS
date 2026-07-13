@@ -17,7 +17,6 @@ ysd-storage = { path = "../ysd-storage" }
 ysd-resource = { path = "../ysd-resource" }
 ysd-error = { path = "../ysd-error" }
 ysd-types = { path = "../ysd-types" }
-ysd-content = { path = "../ysd-content" }
 
 [build-dependencies]
 ysd-content = { path = "../ysd-content" }

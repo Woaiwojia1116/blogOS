@@ -43,6 +43,10 @@ pub enum BlogError {
     #[error("unsupported resource type: {mime}")]
     UnsupportedResourceType { mime: String },
 
+    // ──────────────────── Storage 层 ────────────────────
+    #[error("unsupported operation '{op}' on path: {path}")]
+    UnsupportedOperation { op: String, path: String },
+
     // ──────────────────── Shell 层 ────────────────────
     #[error("unknown command: {cmd}")]
     UnknownCommand { cmd: String },

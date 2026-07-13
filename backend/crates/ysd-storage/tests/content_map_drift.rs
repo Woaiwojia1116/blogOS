@@ -7,24 +7,10 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use ysd_storage::Storage; // 提供 read / exists / list_dir
+use ysd_storage::Storage;
 
-/// 多候选路径定位 content/（ysd-storage / ysd-content 共用）
 fn locate_content_dir() -> Option<PathBuf> {
-    if let Ok(env) = std::env::var("YSD_CONTENT_DIR") {
-        let p = PathBuf::from(env);
-        if p.is_dir() { return Some(p); }
-    }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest.join("../../../content"),   // ysd-blog/content (from ysd-storage)
-        manifest.join("../../content"),
-        manifest.join("../content"),
-        PathBuf::from("content"),
-        PathBuf::from("../content"),
-        PathBuf::from("../../content"),
-    ];
-    candidates.iter().find(|p| p.is_dir()).cloned()
+    ysd_content::locate_content_dir()
 }
 
 /// 权威 dirs 集合（来自 ysd-content::collect_dir_children）

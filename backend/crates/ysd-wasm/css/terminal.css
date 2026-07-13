@@ -110,6 +110,7 @@ html, body {
   flex: 1;
   overflow-y: auto;
   padding: var(--pad);
+  padding-bottom: 0;
   scroll-behavior: smooth;
 }
 
@@ -130,11 +131,12 @@ html, body {
 .output-line.warning { color: var(--warning); }
 .output-line.dim { color: var(--fg-dim); }
 
-/* ── input line ── */
+/* ── input line (flows with output, like a real terminal) ── */
 .input-line {
   display: flex;
   align-items: center;
-  padding: 0 var(--pad) var(--pad);
+  padding: 0 0 var(--pad) 0;
+  margin-top: 2px;
 }
 
 .prompt {
@@ -174,6 +176,54 @@ html, body {
 }
 @keyframes blink { 50% { opacity: 0; } }
 */
+
+/* ── exit full-screen sakura ── */
+#exit-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 30%, #24283b 0%, var(--bg-alt) 70%);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  text-align: center;
+  z-index: 10;
+  overflow: hidden;
+}
+
+.exit-inner { position: relative; z-index: 2; padding: 24px; }
+
+.exit-banner {
+  color: var(--accent);
+  margin-bottom: 18px;
+  line-height: 1.3;
+  white-space: pre;
+}
+
+.exit-hint { color: var(--fg-dim); font-size: 13px; }
+
+.exit-sakura {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.petal {
+  position: absolute;
+  top: -2em;
+  opacity: 0;
+  animation: sakura-fall linear infinite;
+}
+
+@keyframes sakura-fall {
+  0%   { transform: translateY(-10vh) rotate(0deg);   opacity: 0; }
+  10%  { opacity: 0.9; }
+  90%  { opacity: 0.9; }
+  100% { transform: translateY(110vh) rotate(540deg); opacity: 0; }
+}
 
 /* ── responsive ── */
 @media (max-width: 640px) {

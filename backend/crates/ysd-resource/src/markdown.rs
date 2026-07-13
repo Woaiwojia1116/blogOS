@@ -4,16 +4,15 @@
 //! - frontmatter 中存在 `url` → ResourceKind::FriendCard
 //! - frontmatter 中无 `url` → ResourceKind::Markdown
 //
-//! frontmatter 解析使用 serde_saphyr 处理 YAML（不需要 serde_yaml 的 unsafe-libyaml）。
+//! frontmatter 解析使用轻量手写解析器（替代 serde-saphyr），
+//! 仅支持扁平 key: value 和 inline array [a, b] 语法。
 
 use ysd_error::{BlogError, Result};
 
 use crate::resource_trait::{Resource, ResourceKind, ResourceView};
 
-/// frontmatter 中间结构
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Default)]
 struct RawFrontmatter {
-    // 文章 / 友链 card 共有
     title:       Option<String>,
     name:        Option<String>,
     description: Option<String>,
@@ -23,7 +22,6 @@ struct RawFrontmatter {
     date:        Option<String>,
     category:    Option<String>,
 
-    // 友链 unique
     url:         Option<String>,
     avatar:      Option<String>,
     slug:        Option<String>,
@@ -43,11 +41,9 @@ impl Resource for MarkdownResource {
             detail: format!("invalid UTF-8: {e}"),
         })?;
 
-        // 1. 切 frontmatter
         let (frontmatter_body, md_body) = match split_frontmatter(text) {
             Ok(pair)          => pair,
             Err(_)            => {
-                // 无 frontmatter → 整篇作为 markdown 处理，无结构化 meta
                 let full = markdown_to_html(text);
                 let summary = plain_text_snippet(text, 200);
                 return Ok(ResourceView {
@@ -59,25 +55,19 @@ impl Resource for MarkdownResource {
             }
         };
 
-        // 2. 解析 YAML frontmatter（serde_saphyr）
-        let raw: RawFrontmatter = serde_saphyr::from_str(frontmatter_body).map_err(|e| {
-            BlogError::ParseError {
-                path:   path.into(),
-                detail: format!("YAML parse error: {e}"),
-            }
+        let raw = parse_frontmatter(frontmatter_body).map_err(|detail| BlogError::ParseError {
+            path:   path.into(),
+            detail,
         })?;
 
-        // 3. markdown→HTML
         let full_html = markdown_to_html(md_body);
 
-        // 4. 按 url 字段分流
         let kind = if raw.url.is_some() {
             ResourceKind::FriendCard
         } else {
             ResourceKind::Markdown
         };
 
-        // 5. 构造 meta（serde_json::Value）
         let meta = serde_json::json!({
             "title":       raw.title,
             "name":        raw.name,
@@ -93,7 +83,6 @@ impl Resource for MarkdownResource {
             "since":       raw.since,
         });
 
-        // 6. summary 按 kind 分流
         let summary = match &kind {
             ResourceKind::FriendCard => render_friend_card_summary(&raw),
             _                        => raw.summary.clone()
@@ -115,36 +104,91 @@ impl Resource for MarkdownResource {
 }
 
 // ════════════════════════════════════════════════════════════
+// 轻量 YAML frontmatter 解析器
+// ════════════════════════════════════════════════════════════
+
+fn parse_frontmatter(text: &str) -> std::result::Result<RawFrontmatter, String> {
+    let mut raw = RawFrontmatter::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+
+        if key.is_empty() {
+            continue;
+        }
+
+        match key {
+            "title"       => raw.title = Some(parse_scalar(value)),
+            "name"        => raw.name = Some(parse_scalar(value)),
+            "description" => raw.description = Some(parse_scalar(value)),
+            "summary"     => raw.summary = Some(parse_scalar(value)),
+            "tags"        => raw.tags = Some(parse_inline_array(value)),
+            "author"      => raw.author = Some(parse_scalar(value)),
+            "date"        => raw.date = Some(parse_scalar(value)),
+            "category"    => raw.category = Some(parse_scalar(value)),
+            "url"         => raw.url = Some(parse_scalar(value)),
+            "avatar"      => raw.avatar = Some(parse_scalar(value)),
+            "slug"        => raw.slug = Some(parse_scalar(value)),
+            "since"       => raw.since = Some(parse_scalar(value)),
+            _ => {}
+        }
+    }
+    Ok(raw)
+}
+
+fn parse_scalar(value: &str) -> String {
+    let s = value.trim();
+    if s.len() >= 2 {
+        if (s.starts_with('"') && s.ends_with('"'))
+            || (s.starts_with('\'') && s.ends_with('\''))
+        {
+            return s[1..s.len() - 1].to_string();
+        }
+    }
+    s.to_string()
+}
+
+fn parse_inline_array(value: &str) -> Vec<String> {
+    let s = value.trim();
+    if s.starts_with('[') && s.ends_with(']') {
+        s[1..s.len() - 1]
+            .split(',')
+            .map(|item| parse_scalar(item))
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else {
+        vec![parse_scalar(s)]
+    }
+}
+
+// ════════════════════════════════════════════════════════════
 // 辅助函数
 // ════════════════════════════════════════════════════════════
 
-/// 从 `text` 中切出 frontmatter（`---` 与 `---` 之间的内容）和正文。
-///
-/// 约定：
-/// - frontmatter 必须位于第一行，以 `---` 开头
-/// - frontmatter 必须在一对 `---` 之间（允许空 frontmatter `---\n---`）
-/// - 返回 `(frontmatter_body, md_body)` 或错误
 fn split_frontmatter(text: &str) -> Result<(&str, &str)> {
     let trimmed = text.strip_prefix("---").ok_or_else(|| BlogError::ParseError {
         path:   "(frontmatter)".into(),
         detail: "no frontmatter delim".into(),
     })?;
-    // 跳过首行换行
     let after_first = trimmed.strip_prefix('\n').or_else(|| trimmed.strip_prefix("\r\n"))
         .unwrap_or(trimmed);
-    // 找第二个 ---
     let end = after_first.find("\n---").ok_or_else(|| BlogError::ParseError {
         path:   "(frontmatter)".into(),
         detail: "unterminated frontmatter".into(),
     })?;
     let (fm, rest) = after_first.split_at(end);
-    // rest 跳过第二个 --- 和换行
     let md_body = rest.strip_prefix("\n---").unwrap_or(rest);
     let md_body = md_body.strip_prefix('\n').unwrap_or(md_body.trim_start_matches('\r'));
     Ok((fm.trim(), md_body))
 }
 
-/// pulldown-cmark Q10 启用 Tables / Footnotes / Strikethrough。
 fn markdown_to_html(md: &str) -> String {
     use pulldown_cmark::{Options, Parser, html};
 
@@ -159,9 +203,7 @@ fn markdown_to_html(md: &str) -> String {
     out
 }
 
-/// 从文本提取前 n 字符的 snippet（不解析 markdown）。
 fn plain_text_snippet(text: &str, max: usize) -> String {
-    // 跳过 markdown 语法字符：#
     let cleaned = text
         .lines()
         .filter(|l| !l.starts_with('#'))
@@ -171,7 +213,6 @@ fn plain_text_snippet(text: &str, max: usize) -> String {
     ResourceView::summary_truncated(&collapsed, max)
 }
 
-/// Q9 友链卡片 summary 格式。
 fn render_friend_card_summary(raw: &RawFrontmatter) -> String {
     let name = raw.name.as_deref().unwrap_or("(unnamed)");
     let url  = raw.url.as_deref().unwrap_or("");
@@ -182,17 +223,17 @@ fn render_friend_card_summary(raw: &RawFrontmatter) -> String {
     let since = raw.since.as_deref().unwrap_or("");
 
     let mut lines = vec![
-        format!("🌸 {name}"),
-        format!("  🔗 {url}"),
+        format!("\u{1F338} {name}"),
+        format!("  \u{1F517} {url}"),
     ];
     if !desc.is_empty() {
-        lines.push(format!("  📝 {desc}"));
+        lines.push(format!("  \u{1F4DD} {desc}"));
     }
     if !tags.is_empty() {
-        lines.push(format!("  🏷️ {tags}"));
+        lines.push(format!("  \u{1F3F7}\u{FE0F} {tags}"));
     }
     if !since.is_empty() {
-        lines.push(format!("  📅 {since}"));
+        lines.push(format!("  \u{1F4C5} {since}"));
     }
     lines.join("\n")
 }
@@ -204,8 +245,6 @@ fn render_friend_card_summary(raw: &RawFrontmatter) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ──────────────── frontmatter 解析 ────────────────
 
     #[test]
     fn split_frontmatter_basic() {
@@ -226,8 +265,6 @@ mod tests {
         let text = "---\ntitle: hello\nno end\n";
         assert!(split_frontmatter(text).is_err());
     }
-
-    // ──────────────── Markdown 文章 ────────────────
 
     #[test]
     fn decode_article_with_frontmatter() {
@@ -254,8 +291,6 @@ mod tests {
         assert!(v.summary.contains("description"));
     }
 
-    // ──────────────── FriendCard 友链 ────────────────
-
     #[test]
     fn decode_friend_card_has_url() {
         let md = "---\nslug: alice\nname: Alice's Lab\nurl: https://alice.example.com\ndescription: Rust embedded dev.\ntags: [rust, embedded]\nsince: 2025-03-15\n---\n# Alice\n\nProfile here.\n";
@@ -279,13 +314,10 @@ mod tests {
 
     #[test]
     fn decode_friend_card_no_url_is_markdown() {
-        // 没有 url 字段 → 普通 Markdown
         let md = "---\nname: Not a friend\n---\n# Just a doc\n";
         let v = MarkdownResource::decode(md.as_bytes(), "/doc.md").unwrap();
         assert_eq!(v.kind, ResourceKind::Markdown);
     }
-
-    // ──────────────── meta 字段 ────────────────
 
     #[test]
     fn decode_meta_contains_all_fields() {
@@ -300,8 +332,6 @@ mod tests {
         assert!(obj.contains_key("author"));
     }
 
-    // ──────────────── 错误处理 ────────────────
-
     #[test]
     fn decode_invalid_utf8_returns_parse_error() {
         let bytes = b"\xff\xfe invalid";
@@ -313,16 +343,12 @@ mod tests {
     }
 
     #[test]
-    fn decode_invalid_yaml_returns_parse_error() {
+    fn decode_malformed_frontmatter_ignored_gracefully() {
         let md = "---\n: invalid: yaml: [\n---\n# Body\n";
-        let e = MarkdownResource::decode(md.as_bytes(), "/bad.md").unwrap_err();
-        match e {
-            BlogError::ParseError { detail, .. } => assert!(detail.contains("YAML")),
-            _ => panic!("wrong error variant"),
-        }
+        let v = MarkdownResource::decode(md.as_bytes(), "/bad.md").unwrap();
+        assert_eq!(v.kind, ResourceKind::Markdown);
+        assert!(v.full.contains("Body"));
     }
-
-    // ──────────────── pulldown-cmark ────────────────
 
     #[test]
     fn markdown_to_html_renders_heading() {
@@ -344,8 +370,6 @@ mod tests {
         assert!(html.contains("<del>deleted</del>"));
     }
 
-    // ──────────────── matches ────────────────
-
     #[test]
     fn matches_md_extension() {
         assert!(MarkdownResource::matches("", "md"));
@@ -356,5 +380,60 @@ mod tests {
     fn not_matches_other_extensions() {
         assert!(!MarkdownResource::matches("", "json"));
         assert!(!MarkdownResource::matches("", "yaml"));
+    }
+
+    // ──────────────── 轻量解析器单元测试 ────────────────
+
+    #[test]
+    fn parse_frontmatter_basic_fields() {
+        let yaml = "title: Hello\ndate: 2026-01-01\ncategory: MCU";
+        let raw = parse_frontmatter(yaml).unwrap();
+        assert_eq!(raw.title.as_deref(), Some("Hello"));
+        assert_eq!(raw.date.as_deref(), Some("2026-01-01"));
+        assert_eq!(raw.category.as_deref(), Some("MCU"));
+    }
+
+    #[test]
+    fn parse_frontmatter_inline_array() {
+        let yaml = "tags: [rust, embedded, mcu]";
+        let raw = parse_frontmatter(yaml).unwrap();
+        assert_eq!(raw.tags.unwrap(), vec!["rust", "embedded", "mcu"]);
+    }
+
+    #[test]
+    fn parse_frontmatter_quoted_values() {
+        let yaml = "title: \"Hello World\"\nname: 'Alice'";
+        let raw = parse_frontmatter(yaml).unwrap();
+        assert_eq!(raw.title.as_deref(), Some("Hello World"));
+        assert_eq!(raw.name.as_deref(), Some("Alice"));
+    }
+
+    #[test]
+    fn parse_frontmatter_empty_lines_skipped() {
+        let yaml = "title: Hello\n\ndate: 2026-01-01\n# comment\nauthor: ysd";
+        let raw = parse_frontmatter(yaml).unwrap();
+        assert_eq!(raw.title.as_deref(), Some("Hello"));
+        assert_eq!(raw.date.as_deref(), Some("2026-01-01"));
+        assert_eq!(raw.author.as_deref(), Some("ysd"));
+    }
+
+    #[test]
+    fn parse_frontmatter_unknown_keys_ignored() {
+        let yaml = "title: Hello\nunknown_field: value";
+        let raw = parse_frontmatter(yaml).unwrap();
+        assert_eq!(raw.title.as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn parse_frontmatter_colon_in_value() {
+        let yaml = "url: https://example.com/path";
+        let raw = parse_frontmatter(yaml).unwrap();
+        assert_eq!(raw.url.as_deref(), Some("https://example.com/path"));
+    }
+
+    #[test]
+    fn parse_frontmatter_empty_input() {
+        let raw = parse_frontmatter("").unwrap();
+        assert!(raw.title.is_none());
     }
 }

@@ -91,6 +91,21 @@ impl VFS {
         self.storage.exists(path.as_str())
     }
 
+    /// 写入文件内容（委托 Storage::write）。
+    pub fn write(&mut self, path: &VPath, content: &[u8]) -> Result<()> {
+        self.storage.write(path.as_str(), content)
+    }
+
+    /// 删除文件（委托 Storage::delete）。
+    pub fn delete(&mut self, path: &VPath) -> Result<()> {
+        self.storage.delete(path.as_str())
+    }
+
+    /// 将脏数据刷写到外部存储（委托 Storage::flush）。
+    pub fn flush(&mut self) -> Result<()> {
+        self.storage.flush()
+    }
+
     pub fn home(&self) -> &VPath {
         &self.home
     }
