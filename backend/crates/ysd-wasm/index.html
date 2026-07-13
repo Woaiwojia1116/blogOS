@@ -26,8 +26,9 @@
         data-wasm-opt="s"
         data-reference-types="false" />
 
-  <!-- Trunk 复制 css 到 dist/terminal.css -->
+  <!-- Trunk 复制 css 到 dist/terminal.css（两个 CSS 都会经过 Trunk hash 重命名） -->
   <link data-trunk rel="css" href="css/terminal.css" />
+  <link data-trunk rel="css" href="css/friend-card.css" />
 
   <!-- Trunk 复制 js/ 目录到 dist/js/ -->
   <link data-trunk rel="copy-dir" href="js" />

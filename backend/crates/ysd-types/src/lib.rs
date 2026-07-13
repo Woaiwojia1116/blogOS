@@ -96,6 +96,9 @@ pub type DirList = Vec<DirEntry>;
 pub enum CommandOutput {
     /// 普通文本输出。
     Text(String),
+    /// 预渲染 HTML 输出（如带头像的友链卡片）。
+    /// 前端用 innerHTML 注入，CLI 退化为纯文本展示。
+    Html(String),
     /// 清屏信号（原 `__CLEAR__`）。
     Clear,
     /// 退出信号（原 `__EXIT__`）。
@@ -108,10 +111,16 @@ impl CommandOutput {
         CommandOutput::Text(s.into())
     }
 
-    /// 提取文本内容；非 `Text` 变体返回空串。
+    /// 快速构造 `Html` 变体。
+    pub fn html(s: impl Into<String>) -> Self {
+        CommandOutput::Html(s.into())
+    }
+
+    /// 提取文本内容；`Html` 变体原样返回其 HTML（CLI 自行降级）；
+    /// 非文本/HTML 变体返回空串。
     pub fn into_text(self) -> String {
         match self {
-            CommandOutput::Text(s) => s,
+            CommandOutput::Text(s) | CommandOutput::Html(s) => s,
             CommandOutput::Clear | CommandOutput::Exit => String::new(),
         }
     }

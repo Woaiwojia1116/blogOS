@@ -52,6 +52,12 @@ fn main() {
                 print_banner();
                 continue;
             }
+            // Html 变体（如带头像的友链卡片）：CLI 无法渲染图片，打印降级提示。
+            Ok(CommandOutput::Html(raw)) => {
+                eprintln!("  [ friend card — open in browser to see avatar image ]");
+                eprintln!("  raw html ({} chars):", raw.len());
+                eprintln!("{}", raw);
+            }
             Ok(CommandOutput::Text(output)) => {
                 if !output.is_empty() {
                     for line in output.split('\n') {

@@ -51,6 +51,7 @@ impl Resource for MarkdownResource {
                     meta:    serde_json::Value::Null,
                     summary,
                     full,
+                    html:    None,
                 });
             }
         };
@@ -90,11 +91,21 @@ impl Resource for MarkdownResource {
                 .unwrap_or_else(|| plain_text_snippet(md_body, 200)),
         };
 
+        // FriendCard 的预渲染 HTML：有 avatar 时渲染 <img>，否则退化为纯文本 summary。
+        let html = match &kind {
+            ResourceKind::FriendCard => {
+                let card_html = render_friend_card_html(&raw, &full_html);
+                if card_html != summary { Some(card_html) } else { None }
+            }
+            _ => None,
+        };
+
         Ok(ResourceView {
             kind,
             meta,
             summary,
             full: full_html,
+            html,
         })
     }
 
@@ -236,6 +247,66 @@ fn render_friend_card_summary(raw: &RawFrontmatter) -> String {
         lines.push(format!("  \u{1F4C5} {since}"));
     }
     lines.join("\n")
+}
+
+/// 友链卡片的预渲染 HTML。
+///
+/// 有 avatar 时返回包含 <img> 的富媒体卡片（前端用 innerHTML 注入）；
+/// 无 avatar 时返回纯文本 summary（前端走普通文本通道）。
+///
+/// 注意：avatar 字段应为外部 URL（https://...），不走本地 assets/ —
+/// 与静态资源管线解耦，避免把第三方头像打包进 .wasm。
+fn render_friend_card_html(raw: &RawFrontmatter, body_html: &str) -> String {
+    let name = raw.name.as_deref().unwrap_or("(unnamed)");
+    let url  = raw.url.as_deref().unwrap_or("");
+    let desc = raw.description.as_deref().unwrap_or("");
+    let tags = raw.tags.as_ref()
+        .map(|t| t.join(", "))
+        .unwrap_or_default();
+    let since = raw.since.as_deref().unwrap_or("");
+    let avatar = raw.avatar.as_deref().unwrap_or("");
+
+    // 无头像 → 退化到纯文本 summary，前端不需要 innerHTML 注入。
+    if avatar.is_empty() {
+        return render_friend_card_summary(raw);
+    }
+
+    let mut card = String::from(r#"<div class="friend-card">"#);
+
+    // 头像区
+    card.push_str(&format!(
+        r#"<img class="friend-card-avatar" src="{avatar}" alt="{name} avatar" loading="lazy" width="64" height="64" />"#
+    ));
+
+    // 信息区
+    card.push_str(r#"<div class="friend-card-info">"#);
+    card.push_str(&format!(
+        r#"<div class="friend-card-head"><span class="friend-card-name">🌸 {name}</span><a class="friend-card-link" href="{url}" target="_blank" rel="noopener noreferrer">↗</a></div>"#
+    ));
+    card.push_str(&format!(r#"<div class="friend-card-url">{url}</div>"#));
+
+    if !desc.is_empty() {
+        card.push_str(&format!(r#"<div class="friend-card-desc">{desc}</div>"#));
+    }
+    if !tags.is_empty() {
+        card.push_str(&format!(
+            r#"<div class="friend-card-tags">🏷 {tags}</div>"#
+        ));
+    }
+    if !since.is_empty() {
+        card.push_str(&format!(
+            r#"<div class="friend-card-since">📅 {since}</div>"#
+        ));
+    }
+
+    card.push_str("</div></div>");
+
+    // 正文（markdown 渲染结果）
+    if !body_html.trim().is_empty() {
+        card.push_str(&format!(r#"<div class="friend-card-body">{body_html}</div>"#));
+    }
+
+    card
 }
 
 // ════════════════════════════════════════════════════════════
@@ -435,5 +506,45 @@ mod tests {
     fn parse_frontmatter_empty_input() {
         let raw = parse_frontmatter("").unwrap();
         assert!(raw.title.is_none());
+    }
+
+    // ──────────────── FriendCard HTML 渲染测试 ────────────────
+
+    #[test]
+    fn render_friend_card_html_with_avatar_contains_img_tag() {
+        let md = "---\nslug: alice\nname: Alice's Lab\nurl: https://alice.example.com\navatar: https://alice.example.com/avatar.png\ndescription: Rust embedded dev.\ntags: [rust, embedded]\nsince: 2025-03-15\n---\n\n# Alice's Lab\n\nSome intro.\n";
+        let v = MarkdownResource::decode(md.as_bytes(), "/friends/alice/card.md").unwrap();
+        assert_eq!(v.kind, ResourceKind::FriendCard);
+
+        // html 字段应有值，并包含 <img> 标签
+        let html = v.html.expect("friend card with avatar should have html rendered");
+        assert!(html.contains("<img"), "html should contain <img>; got: {html}");
+        assert!(html.contains("https://alice.example.com/avatar.png"), "html should reference the avatar url");
+        assert!(html.contains("Alice's Lab"), "html should contain name");
+        assert!(html.contains("https://alice.example.com"), "html should contain url");
+        assert!(html.contains("Rust embedded dev."), "html should contain description");
+        assert!(html.contains("rust, embedded"), "html should contain tags");
+        assert!(html.contains("2025-03-15"), "html should contain since");
+    }
+
+    #[test]
+    fn render_friend_card_html_no_avatar_falls_back_to_summary() {
+        let md = "---\nslug: bob\nname: Bob\nurl: https://bob.io\ndescription: Linux kernel enthusiast.\n---\n\n# Bob\n\nBody.\n";
+        let v = MarkdownResource::decode(md.as_bytes(), "/friends/bob/card.md").unwrap();
+        assert_eq!(v.kind, ResourceKind::FriendCard);
+
+        // 无头像 → html 为 None，前端走 summary 纯文本通道
+        assert!(v.html.is_none(), "friend card without avatar should have html=None");
+        assert!(v.summary.contains("Bob"), "summary should still work");
+    }
+
+    #[test]
+    fn render_friend_card_html_body_injected() {
+        let md = "---\nslug: carol\nname: Carol\nurl: https://carol.dev\navatar: https://carol.dev/me.png\n---\n\n## Interests\n\n- FPGAs\n- Rust\n";
+        let v = MarkdownResource::decode(md.as_bytes(), "/friends/carol/card.md").unwrap();
+        let html = v.html.expect("should render html");
+        assert!(html.contains("friend-card-body"), "html should have body container");
+        assert!(html.contains("<h2"), "body should contain rendered markdown heading");
+        assert!(html.contains("FPGAs"), "body should contain rendered markdown content");
     }
 }

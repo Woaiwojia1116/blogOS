@@ -9,9 +9,13 @@
 pub mod vfs;
 
 #[cfg(feature = "shell")]
+pub mod commands;
+
+#[cfg(feature = "shell")]
 pub mod shell;
 
 #[cfg(feature = "event")]
 pub mod event;
 
+pub mod args;
 pub mod output;

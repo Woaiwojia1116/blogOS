@@ -31,6 +31,9 @@ pub struct ResourceView {
     pub meta:    serde_json::Value,
     pub summary: String,
     pub full:    String,
+    /// 可选的预渲染 HTML。仅 FriendCard 等需要富媒体渲染的资源填充；
+    /// 普通文章为 None，前端走 summary / full 纯文本通道。
+    pub html:    Option<String>,
 }
 
 impl ResourceView {

@@ -26,6 +26,7 @@ impl Resource for PlainTextResource {
             meta:    serde_json::Value::Null,
             summary: text.to_string(),
             full:    text.to_string(),
+            html:    None,
         })
     }
 

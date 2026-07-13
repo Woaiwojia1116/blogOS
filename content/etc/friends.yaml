@@ -4,8 +4,15 @@ friends:
     url:   https://alice.example.com
     since: 2025-03-15
     tags:  [embedded, rust]
+
   - slug:  bob
     name:  Bob's Notes
     url:   https://bob.io
+    since: 2025-07-01
+    tags:  [linux, ros2]
+
+  - slug:  ysdy
+    name:  ysdy
+    url:   https://ysdyblog.ccwu.cc
     since: 2025-07-01
     tags:  [linux, ros2]

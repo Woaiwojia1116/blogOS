@@ -43,13 +43,16 @@ impl WasmShell {
         }
     }
 
-    /// 执行命令并返回 `{ output, lines, clear, exit }`。
+    /// 执行命令并返回 `{ output, lines, html, clear, exit }`。
+    /// 当命令产出预渲染 HTML（如带头像的友链卡片）时，`html` 字段非空，
+    /// 前端应优先用 innerHTML 注入该字段，忽略 `lines`。
     #[wasm_bindgen]
     pub fn run_command(&self, input: String) -> JsValue {
         let mut inner = self.inner.borrow_mut();
-        let (output, lines, clear, exit) = match inner.run_command(&input) {
-            Ok(CommandOutput::Clear) => (String::new(), Vec::new(), true, false),
-            Ok(CommandOutput::Exit) => (String::new(), Vec::new(), false, true),
+        let (output, lines, html, clear, exit) = match inner.run_command(&input) {
+            Ok(CommandOutput::Clear) => (String::new(), Vec::new(), String::new(), true, false),
+            Ok(CommandOutput::Exit) => (String::new(), Vec::new(), String::new(), false, true),
+            Ok(CommandOutput::Html(raw_html)) => (String::new(), Vec::new(), raw_html, false, false),
             Ok(CommandOutput::Text(out)) => {
                 let ls: Vec<(String, String)> = if out.is_empty() {
                     Vec::new()
@@ -58,15 +61,15 @@ impl WasmShell {
                         .map(|l| (l.to_string(), classify_line(l).css_class().to_string()))
                         .collect()
                 };
-                (out, ls, false, false)
+                (out, ls, String::new(), false, false)
             }
             Err(e) => {
                 let msg = format!("Error: {e}");
-                (msg.clone(), vec![(msg, "error".to_string())], false, false)
+                (msg.clone(), vec![(msg, "error".to_string())], String::new(), false, false)
             }
         };
 
-        build_result_jsvalue(&output, &lines, clear, exit)
+        build_result_jsvalue(&output, &lines, &html, clear, exit)
     }
 
     /// 当前工作目录（getter，对应 shell.cwd）。
@@ -80,7 +83,7 @@ impl WasmShell {
 ///
 /// 将 `Reflect::set` 失败从 panic 降级为返回包含错误信息的 fallback 对象，
 /// 避免 WASM 端静默崩溃导致前端无任何反馈。
-fn build_result_jsvalue(output: &str, lines: &[(String, String)], clear: bool, exit: bool) -> JsValue {
+fn build_result_jsvalue(output: &str, lines: &[(String, String)], html: &str, clear: bool, exit: bool) -> JsValue {
     let obj = js_sys::Object::new();
 
     let set_or_warn = |obj: &js_sys::Object, key: &str, val: &JsValue| {
@@ -91,6 +94,8 @@ fn build_result_jsvalue(output: &str, lines: &[(String, String)], clear: bool, e
     };
 
     set_or_warn(&obj, "output", &JsValue::from_str(output));
+    // html 字段：仅当有预渲染 HTML 时非空字符串；前端据此判断是否走 innerHTML 通道。
+    set_or_warn(&obj, "html", &JsValue::from_str(html));
     set_or_warn(&obj, "clear", &JsValue::from_bool(clear));
     set_or_warn(&obj, "exit", &JsValue::from_bool(exit));
 

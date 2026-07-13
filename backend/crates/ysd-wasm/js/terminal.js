@@ -28,6 +28,19 @@
     div.className = "output-line" + (cls ? " " + cls : "");
     div.textContent = text;
     output.insertBefore(div, form);
+    trimAndScroll();
+  }
+
+  // 注入预渲染 HTML（如带头像的友链卡片）。目前仅 FriendCard 走此通道。
+  function addHtml(html) {
+    const div = document.createElement("div");
+    div.className = "output-line output-html";
+    div.innerHTML = html;
+    output.insertBefore(div, form);
+    trimAndScroll();
+  }
+
+  function trimAndScroll() {
     while (output.children.length > MAX_OUTPUT_LINES + 1) {
       const first = output.firstChild;
       if (first && first !== form) {
@@ -115,6 +128,13 @@
         renderPrompt();
         return;
       }
+      // 预渲染 HTML 优先（如带头像的友链卡片）—— 整块注入，不走逐行文本。
+      if (result.html) {
+        addHtml(result.html);
+        renderPrompt();
+        return;
+      }
+
       if (result.lines && result.lines.length > 0) {
         for (const line of result.lines) {
           addLine(line.text, line.cls || null);
