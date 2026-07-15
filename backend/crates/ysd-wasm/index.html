@@ -23,7 +23,8 @@
   <!-- Trunk 编译期注入 ysd-wasm glue + .wasm 二进制 -->
   <link data-trunk rel="rust"
         data-crate="ysd-wasm"
-        data-wasm-opt="s"
+        data-wasm-opt="z"
+        data-wasm-opt-params="--enable-bulk-memory-opt"
         data-reference-types="false" />
 
   <!-- Trunk 复制 css 到 dist/terminal.css（两个 CSS 都会经过 Trunk hash 重命名） -->

@@ -5,6 +5,3 @@ dist = "crates/ysd-wasm/dist"
 [serve]
 port = 8081
 open = false
-
-[build.profile.release]
-wasm-opt = ["-Oz", "--enable-bulk-memory-opt"]
